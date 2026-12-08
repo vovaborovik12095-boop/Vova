@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Ночной Драйв</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #1e1e24; font-family: sans-serif; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #hud {
+      position: absolute; top: 15px; left: 15px; right: 15px;
+      display: flex; justify-content: space-between; align-items: center;
+      color: #fff; font-size: 18px; font-weight: bold; pointer-events: none;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+    }
+    .nitro-bar {
+      width: 100px; height: 12px; background: rgba(255,255,255,0.2);
+      border-radius: 6px; overflow: hidden; border: 1px solid #fff;
+    }
+    #nitro-fill { width: 100%; height: 100%; background: #00e5ff; transition: width 0.1s; }
+    #controls {
+      position: absolute; bottom: 20px; left: 15px; right: 15px;
+      display: flex; justify-content: space-between; pointer-events: none;
+    }
+    .btn-group { display: flex; gap: 15px; pointer-events: auto; }
+    .ctrl-btn {
+      width: 70px; height: 70px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.18); border: 2px solid rgba(255,255,255,0.4);
+      color: #fff; font-size: 28px; display: flex; align-items: center; justify-content: center;
+      backdrop-filter: blur(4px);
+    }
+    .ctrl-btn:active { background: rgba(255, 255, 255, 0.4); transform: scale(0.95); }
+    #nitro-btn {
+      width: 80px; height: 70px; border-radius: 20px;
+      background: rgba(0, 229, 255, 0.25); border-color: #00e5ff;
+      font-size: 16px; font-weight: bold; pointer-events: auto;
+    }
+    #nitro-btn:active { background: rgba(0, 229, 255, 0.5); }
+    #overlay {
+      position: absolute; inset: 0; background: rgba(18, 18, 24, 0.9);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      color: #fff; text-align: center; padding: 20px; z-index: 10;
+    }
+    h1 { font-size: 34px; color: #ff3b30; margin-bottom: 10px; letter-spacing: 1px; }
+    p { font-size: 16px; color: #ccc; margin-bottom: 25px; line-height: 1.4; }
+    #startBtn {
+      padding: 16px 45px; font-size: 20px; font-weight: bold;
+      background: #ff3b30; color: #fff; border: none; border-radius: 12px;
+      box-shadow: 0 5px 20px rgba(255, 59, 48, 0.5);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="hud">
+    <div>Счёт: <span id="score">0</span></div>
+    <div>
+      <div style="font-size: 12px; margin-bottom: 3px; text-align: center;">НИТРО</div>
+      <div class="nitro-bar"><div id="nitro-fill"></div></div>
+    </div>
+    <div>Рекорд: <span id="best">0</span></div>
+  </div>
+
+  <div id="controls">
+    <div class="btn-group">
+      <div class="ctrl-btn" id="leftBtn">◀</div>
+      <div class="ctrl-btn" id="rightBtn">▶</div>
+    </div>
+    <div class="ctrl-btn" id="nitro-btn">NITRO</div>
+  </div>
+
+  <div id="overlay">
+    <h1 id="title">НОЧНОЙ ДРАЙВ</h1>
+    <p id="desc">Обгоняй трафик, собирай канистры топлива и жми NITRO для двойных очков!</p>
+    <button id="startBtn">ПОЕХАЛИ</button>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const nitroFill = document.getElementById('nitro-fill');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const descEl = document.getElementById('desc');
+    const startBtn = document.getElementById('startBtn');
+
+    let width, height, roadLeft, roadWidth, laneWidth, animId;
+    let score = 0;
+    let bestScore = localStorage.getItem('car_best') || 0;
+    bestEl.textContent = bestScore;
+
+    let isRunning = false;
+    let baseSpeed = 6;
+    let nitro = 100;
+    let isNitro = false;
+    let roadOffset = 0;
+    let frame = 0;
+
+    const keys = { left: false, right: false };
+    const player = { x: 0, y: 0, w: 42, h: 76, speedX: 7 };
+    let traffic = [];
+    let bonuses = [];
+
+    const carColors = ['#3498db', '#f1c40f', '#9b59b6', '#2ecc71', '#e67e22'];
+
+    function resize() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+      roadWidth = Math.min(width * 0.85, 380);
+      roadLeft = (width - roadWidth) / 2;
+      laneWidth = roadWidth / 3;
+      if (!isRunning) {
+        player.x = width / 2 - player.w / 2;
+        player.y = height - 180;
+      }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Кнопки на экране
+    const bindBtn = (id, prop) => {
+      const el = document.getElementById(id);
+      el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[prop] = true; });
+      el.addEventListener('touchend', (e) => { e.preventDefault(); keys[prop] = false; });
+      el.addEventListener('mousedown', () => keys[prop] = true);
+      el.addEventListener('mouseup', () => keys[prop] = false);
+    };
+    bindBtn('leftBtn', 'left');
+    bindBtn('rightBtn', 'right');
+
+    const nitroBtn = document.getElementById('nitro-btn');
+    nitroBtn.addEventListener('touchstart', (e) => { e.preventDefault(); if (nitro > 10) isNitro = true; });
+    nitroBtn.addEventListener('touchend', (e) => { e.preventDefault(); isNitro = false; });
+    nitroBtn.addEventListener('mousedown', () => { if (nitro > 10) isNitro = true; });
+    nitroBtn.addEventListener('mouseup', () => isNitro = false);
+
+    // Отрисовка машины (вид сверху)
+    function drawCar(x, y, w, h, color, isPlayer = false) {
+      ctx.save();
+      // Тень
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.fillRect(x + 4, y + 6, w, h);
+
+      // Кузов
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 8);
+      ctx.fill();
+
+      // Лобовое и заднее стекло
+      ctx.fillStyle = '#1c2833';
+      ctx.fillRect(x + 5, y + 16, w - 10, 14);
+      ctx.fillRect(x + 6, y + h - 22, w - 12, 10);
+
+      // Фары
+      ctx.fillStyle = isPlayer ? '#fff9c4' : '#ffeb3b';
+      ctx.fillRect(x + 5, y + 2, 8, 4);
+      ctx.fillRect(x + w - 13, y + 2, 8, 4);
+
+      // Стоп-сигналы
+      ctx.fillStyle = '#ff1744';
+      ctx.fillRect(x + 5, y + h - 4, 8, 4);
+      ctx.fillRect(x + w - 13, y + h - 4, 8, 4);
+
+      // Огонь из выхлопа при нитро
+      if (isPlayer && isNitro) {
+        ctx.fillStyle = '#00e5ff';
+        ctx.beginPath();
+        ctx.moveTo(x + 10, y + h);
+        ctx.lineTo(x + 14, y + h + 18 + Math.random() * 10);
+        ctx.lineTo(x + 18, y + h);
+        ctx.moveTo(x + w - 18, y + h);
+        ctx.lineTo(x + w - 14, y + h + 18 + Math.random() * 10);
+        ctx.lineTo(x + w - 10, y + h);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function spawnTraffic() {
+      const lane = Math.floor(Math.random() * 3);
+      const carW = 42;
+      const carH = 76;
+      const x = roadLeft + lane * laneWidth + (laneWidth - carW) / 2;
+
+      // Проверка, чтобы машины не накладывались друг на друга
+      if (traffic.some(c => Math.abs(c.y - (-carH)) < 140 && c.lane === lane)) return;
+
+      traffic.push({
+        x, y: -carH, w: carW, h: carH, lane,
+        speed: 2.5 + Math.random() * 2,
+        color: carColors[Math.floor(Math.random() * carColors.length)]
+      });
+
+      // Шанс заспавнить канистру нитро
+      if (Math.random() < 0.3) {
+        const bLane = (lane + 1) % 3;
+        bonuses.push({
+          x: roadLeft + bLane * laneWidth + laneWidth / 2,
+          y: -120, r: 14
+        });
+      }
+    }
+
+    function update() {
+      const currentSpeed = isNitro && nitro > 0 ? baseSpeed * 1.8 : baseSpeed;
+
+      if (isNitro && nitro > 0) {
+        nitro -= 0.7;
+        if (nitro <= 0) { nitro = 0; isNitro = false; }
+      } else if (nitro < 100) {
+        nitro += 0.08;
+      }
+      nitroFill.style.width = nitro + '%';
+
+      // Фон (обочина)
+      ctx.fillStyle = '#1b4332';
+      ctx.fillRect(0, 0, width, height);
+
+      // Асфальт
+      ctx.fillStyle = '#2b2d42';
+      ctx.fillRect(roadLeft, 0, roadWidth, height);
+
+      // Бордюры
+      ctx.fillStyle = '#ef233c';
+      ctx.fillRect(roadLeft - 8, 0, 8, height);
+      ctx.fillRect(roadLeft + roadWidth, 0, 8, height);
+
+      // Разметка полос
+      roadOffset = (roadOffset + currentSpeed) % 60;
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([30, 30]);
+      ctx.lineDashOffset = -roadOffset;
+
+      for (let i = 1; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(roadLeft + laneWidth * i, 0);
+        ctx.lineTo(roadLeft + laneWidth * i, height);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Движение игрока
+      if (keys.left) player.x -= player.speedX;
+      if (keys.right) player.x += player.speedX;
+      player.x = Math.max(roadLeft + 4, Math.min(roadLeft + roadWidth - player.w - 4, player.x));
+
+      drawCar(player.x, player.y, player.w, player.h, '#ff3b30', true);
+
+      // Спавн трафика
+      frame++;
+      if (frame % Math.max(25, 55 - Math.floor(score / 15)) === 0) {
+        spawnTraffic();
+      }
+
+      // Бонусы (нитро)
+      for (let i = bonuses.length - 1; i >= 0; i--) {
+        const b = bonuses[i];
+        b.y += currentSpeed;
+
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#00e5ff';
+        ctx.fill();
+        ctx.fillStyle = '#000';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('N', b.x, b.y + 4);
+
+        if (b.x > player.x - 10 && b.x < player.x + player.w + 10 &&
+            b.y > player.y - 10 && b.y < player.y + player.h + 10) {
+          nitro = Math.min(100, nitro + 35);
+          bonuses.splice(i, 1);
+        } else if (b.y > height + 30) {
